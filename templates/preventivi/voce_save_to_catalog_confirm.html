@@ -12,6 +12,7 @@
             {% if voce.marca %}<tr><th>Marca</th><td>{{ voce.marca }}</td></tr>{% endif %}
             {% if voce.specifiche %}<tr><th>Specifiche</th><td>{{ voce.specifiche|linebreaksbr }}</td></tr>{% endif %}
             {% if voce.immagine %}<tr><th>Immagine</th><td><img src="{{ voce.immagine.url }}" alt="" style="max-width:80px; max-height:80px; border-radius:6px;"></td></tr>{% endif %}
+            {% if voce.prezzo_fornitore is not None %}<tr><th>Prezzo fornitore</th><td>&euro; {{ voce.prezzo_fornitore|floatformat:2 }} / {{ voce.unita_misura }}</td></tr>{% endif %}
             <tr><th>Prezzo di listino</th><td>&euro; {{ voce.prezzo_unitario|floatformat:2 }} / {{ voce.unita_misura }}</td></tr>
             {% if voce.note %}<tr><th>Note</th><td>{{ voce.note }}</td></tr>{% endif %}
         </tbody>

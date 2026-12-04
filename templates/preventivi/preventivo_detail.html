@@ -134,6 +134,7 @@
                     {% else %}
                         &euro; {{ voce.prezzo_unitario|floatformat:2 }}
                     {% endif %}
+                    {% if voce.prezzo_fornitore is not None %}<br><span style="color:#94a3b8; font-size:0.8rem;" title="Prezzo fornitore (solo uso interno)">forn. &euro; {{ voce.prezzo_fornitore|floatformat:2 }}</span>{% endif %}
                 </td>
                 <td>
                     {% if voce.escluso_da_totale %}

@@ -227,3 +227,62 @@ class SezioniConfermateTests(TestCase):
         self.client.post(url, {'totale_confermato': 'abc'})
         self.b.refresh_from_db()
         self.assertEqual(self.b.totale_confermato, Decimal('10'))
+
+
+class PrezzoFornitoreTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from .models import Prodotto, SezionePreventivo, VoceProventivo
+        self.user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(self.user)
+        self.prodotto = Prodotto.objects.create(
+            descrizione='Hub', prezzo_fornitore=Decimal('288.00'), prezzo_unitario=Decimal('388.80'),
+        )
+        self.p = Preventivo.objects.create(numero='4_26', cliente_id=uuid.uuid4(), data=date.today())
+        self.sez = SezionePreventivo.objects.create(preventivo=self.p, titolo='S')
+        self.voce = VoceProventivo.objects.create(
+            sezione=self.sez, descrizione='Hub', quantita=1,
+            prezzo_fornitore=Decimal('288.00'), prezzo_unitario=Decimal('388.80'),
+        )
+
+    def test_form_prodotto_ha_il_campo_e_lo_salva(self):
+        from decimal import Decimal
+        from .models import Prodotto
+        r = self.client.get(reverse('prodotto-create'))
+        self.assertContains(r, 'name="prezzo_fornitore"')
+        self.client.post(reverse('prodotto-create'), {
+            'descrizione': 'X', 'unita_misura': 'Cad', 'prezzo_fornitore': '10.00', 'prezzo_unitario': '13.50',
+        })
+        self.assertEqual(Prodotto.objects.get(descrizione='X').prezzo_fornitore, Decimal('10.00'))
+
+    def test_prezzo_fornitore_si_propaga_nelle_copie(self):
+        from decimal import Decimal
+        from .models import Prodotto, VoceProventivo
+        self.client.post(reverse('prodotto-duplica', args=[self.prodotto.pk]))
+        self.assertEqual(Prodotto.objects.exclude(pk=self.prodotto.pk).get().prezzo_fornitore, Decimal('288.00'))
+        self.client.post(reverse('voce-duplica', args=[self.voce.pk]))
+        self.assertEqual(VoceProventivo.objects.exclude(pk=self.voce.pk).get().prezzo_fornitore, Decimal('288.00'))
+        self.client.post(reverse('preventivo-duplica', args=[self.p.pk]))
+        self.assertEqual({v.prezzo_fornitore for v in VoceProventivo.objects.filter(sezione__preventivo__revisione__endswith='-copia')}, {Decimal('288.00')})
+        self.client.post(reverse('voce-save-to-catalog', args=[self.voce.pk]))
+        salvato = Prodotto.objects.filter(descrizione='Hub').exclude(pk=self.prodotto.pk).get()
+        self.assertEqual(salvato.prezzo_fornitore, Decimal('288.00'))
+
+    def test_da_catalogo_precompila_il_costo(self):
+        r = self.client.get(reverse('voce-create', args=[self.sez.pk]) + f'?da_prodotto={self.prodotto.pk}')
+        self.assertContains(r, 'value="288.00"')
+
+    def test_il_costo_non_compare_in_pdf_ne_excel(self):
+        import openpyxl
+        r = self.client.get(reverse('preventivo-excel', args=[self.p.pk]))
+        celle = [c for row in openpyxl.load_workbook(io.BytesIO(r.content)).active.values for c in row]
+        self.assertNotIn(288, celle)
+        self.assertIn(388.8, [float(c) for c in celle if isinstance(c, (int, float)) or hasattr(c, 'as_tuple')])
+        html = self.client.get(reverse('preventivo-detail', args=[self.p.pk])).content.decode()
+        self.assertIn('forn.', html)
+        from django.template.loader import render_to_string
+        pdf_html = render_to_string('preventivi/preventivo_pdf.html', {
+            'preventivo': self.p, 'sezioni': self.p.sezioni_attive, 'logo_uri': None, 'now': date.today(),
+        })
+        self.assertNotIn('288', pdf_html)
+        self.assertIn('388,80', pdf_html.replace('.', ','))

@@ -119,6 +119,11 @@ class Prodotto(models.Model):
     prezzo_unitario = models.DecimalField(
         'Prezzo di listino', max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0'))],
     )
+    prezzo_fornitore = models.DecimalField(
+        'Prezzo fornitore', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0'))],
+        help_text="Costo d'acquisto, solo uso interno: non compare mai nel PDF né nell'Excel.",
+    )
     note = models.TextField(blank=True)
 
     class Meta:
@@ -195,6 +200,11 @@ class VoceProventivo(models.Model):
         max_digits=10, decimal_places=2, null=True, blank=True,
         validators=[MinValueValidator(Decimal('0'))],
         help_text="Se valorizzato, il prezzo unitario viene mostrato barrato nel PDF.",
+    )
+    prezzo_fornitore = models.DecimalField(
+        'Prezzo fornitore', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0'))],
+        help_text="Costo d'acquisto, solo uso interno: non compare mai nel PDF né nell'Excel.",
     )
     note = models.TextField(blank=True, help_text="Es. \"a vostro carico\", \"manodopera a consuntivo 35€/h\".")
     escluso_da_totale = models.BooleanField(

@@ -119,6 +119,7 @@ def prodotto_duplica(request, pk):
         marca=originale.marca,
         specifiche=originale.specifiche,
         unita_misura=originale.unita_misura,
+        prezzo_fornitore=originale.prezzo_fornitore,
         prezzo_unitario=originale.prezzo_unitario,
         note=originale.note,
     )
@@ -288,7 +289,8 @@ class VoceProventivoCreateView(LoginRequiredMixin, CreateView):
         if prodotto:
             initial.update(
                 descrizione=prodotto.descrizione, marca=prodotto.marca, specifiche=prodotto.specifiche,
-                unita_misura=prodotto.unita_misura, prezzo_unitario=prodotto.prezzo_unitario, note=prodotto.note,
+                unita_misura=prodotto.unita_misura, prezzo_fornitore=prodotto.prezzo_fornitore,
+                prezzo_unitario=prodotto.prezzo_unitario, note=prodotto.note,
             )
         return initial
 
@@ -347,6 +349,7 @@ def voce_duplica(request, pk):
         specifiche=originale.specifiche,
         quantita=originale.quantita,
         unita_misura=originale.unita_misura,
+        prezzo_fornitore=originale.prezzo_fornitore,
         prezzo_unitario=originale.prezzo_unitario,
         prezzo_scontato=originale.prezzo_scontato,
         note=originale.note,
@@ -413,7 +416,8 @@ def voce_save_to_catalog(request, pk):
         prodotto = Prodotto.objects.create(
             categoria_id=categoria_pk,
             descrizione=voce.descrizione, marca=voce.marca, specifiche=voce.specifiche,
-            unita_misura=voce.unita_misura, prezzo_unitario=voce.prezzo_unitario, note=voce.note,
+            unita_misura=voce.unita_misura, prezzo_fornitore=voce.prezzo_fornitore,
+            prezzo_unitario=voce.prezzo_unitario, note=voce.note,
         )
         if voce.immagine:
             prodotto.immagine.save(
@@ -466,6 +470,7 @@ def preventivo_duplica(request, pk):
                 specifiche=voce.specifiche,
                 quantita=voce.quantita,
                 unita_misura=voce.unita_misura,
+                prezzo_fornitore=voce.prezzo_fornitore,
                 prezzo_unitario=voce.prezzo_unitario,
                 prezzo_scontato=voce.prezzo_scontato,
                 note=voce.note,

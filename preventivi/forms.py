@@ -10,7 +10,7 @@ from .models import AllegatoPreventivo, CategoriaProdotto, Preventivo, Prodotto,
 class ProdottoForm(forms.ModelForm):
     class Meta:
         model = Prodotto
-        fields = ['categoria', 'descrizione', 'marca', 'specifiche', 'immagine', 'unita_misura', 'prezzo_unitario', 'note']
+        fields = ['categoria', 'descrizione', 'marca', 'specifiche', 'immagine', 'unita_misura', 'prezzo_fornitore', 'prezzo_unitario', 'note']
         widgets = {
             'specifiche': forms.Textarea(attrs={'rows': 3}),
             'note': forms.Textarea(attrs={'rows': 2}),
@@ -71,7 +71,7 @@ class VoceProventivoForm(forms.ModelForm):
         model = VoceProventivo
         fields = [
             'descrizione', 'marca', 'specifiche', 'immagine',
-            'quantita', 'unita_misura', 'prezzo_unitario', 'prezzo_scontato',
+            'quantita', 'unita_misura', 'prezzo_fornitore', 'prezzo_unitario', 'prezzo_scontato',
             'note', 'escluso_da_totale', 'ordine',
         ]
         widgets = {
