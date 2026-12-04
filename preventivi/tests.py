@@ -286,3 +286,32 @@ class PrezzoFornitoreTests(TestCase):
         })
         self.assertNotIn('288', pdf_html)
         self.assertIn('388,80', pdf_html.replace('.', ','))
+
+
+    def test_totali_fornitore_per_sezione_e_preventivo(self):
+        from decimal import Decimal
+        from .models import VoceProventivo
+        VoceProventivo.objects.create(
+            sezione=self.sez, descrizione='Senza costo', quantita=2, prezzo_unitario=Decimal('10'),
+        )
+        VoceProventivo.objects.create(
+            sezione=self.sez, descrizione='Escluso', quantita=1, prezzo_unitario=Decimal('50'),
+            prezzo_fornitore=Decimal('40'), escluso_da_totale=True,
+        )
+        p = Preventivo.objects.get(pk=self.p.pk)
+        sez = p.sezioni.get()
+        self.assertEqual(sez.totale_fornitore, Decimal('288'))   # l'escluso non conta, la voce senza costo vale 0
+        self.assertEqual(sez.voci_senza_costo, 1)
+        self.assertTrue(p.costo_incompleto)
+        html = self.client.get(reverse('preventivo-detail', args=[p.pk])).content.decode()
+        self.assertIn('Totale fornitore', html)
+        self.assertIn('1 voce senza prezzo fornitore', html)
+
+    def test_margine(self):
+        from decimal import Decimal
+        p = Preventivo.objects.get(pk=self.p.pk)
+        self.assertEqual(p.totale_fornitore, Decimal('288'))
+        self.assertEqual(p.margine, Decimal('100.80'))
+        self.assertEqual(round(p.margine_percentuale, 2), Decimal('25.93'))
+        html = self.client.get(reverse('preventivo-detail', args=[p.pk])).content.decode()
+        self.assertIn('margine', html)

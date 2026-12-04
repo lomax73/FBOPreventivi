@@ -90,6 +90,23 @@ class Preventivo(models.Model):
     def totale(self):
         return sum((sezione.totale_conteggiato for sezione in self.sezioni_conteggiate), Decimal('0'))
 
+    @property
+    def totale_fornitore(self):
+        """Costo complessivo (prezzi fornitore) delle sezioni che entrano nel totale."""
+        return sum((sezione.totale_fornitore for sezione in self.sezioni_conteggiate), Decimal('0'))
+
+    @property
+    def costo_incompleto(self):
+        return any(sezione.voci_senza_costo for sezione in self.sezioni_conteggiate)
+
+    @property
+    def margine(self):
+        return self.totale - self.totale_fornitore
+
+    @property
+    def margine_percentuale(self):
+        return (self.margine / self.totale * 100) if self.totale else None
+
 
 class CategoriaProdotto(models.Model):
     """Categoria personalizzabile per organizzare il catalogo prodotti (es. Telecamere, Networking)."""
@@ -161,6 +178,28 @@ class SezionePreventivo(models.Model):
     def totale(self):
         """Somma calcolata delle voci."""
         return sum((voce.totale_riga for voce in self.voci.all()), Decimal('0'))
+
+    @property
+    def totale_fornitore(self):
+        """Costo della sezione calcolato sui prezzi fornitore (solo uso interno)."""
+        return sum(
+            (voce.prezzo_fornitore * voce.quantita for voce in self.voci.all()
+             if not voce.escluso_da_totale and voce.prezzo_fornitore is not None),
+            Decimal('0'),
+        )
+
+    @property
+    def voci_senza_costo(self):
+        return sum(1 for voce in self.voci.all() if not voce.escluso_da_totale and voce.prezzo_fornitore is None)
+
+    @property
+    def margine(self):
+        return self.totale_conteggiato - self.totale_fornitore
+
+    @property
+    def margine_percentuale(self):
+        totale = self.totale_conteggiato
+        return (self.margine / totale * 100) if totale else None
 
     @property
     def ha_totale_concordato(self):
