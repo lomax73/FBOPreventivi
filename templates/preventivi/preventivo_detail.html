@@ -43,7 +43,13 @@
         <a class="btn btn-secondary" href="{% url 'preventivo-delete' preventivo.pk %}">Elimina</a>
         <a class="btn btn-secondary" href="{% url 'sezione-create' preventivo.pk %}">+ Aggiungi sezione</a>
         {% if sezioni %}
-        <a class="btn" href="{% url 'preventivo-pdf' preventivo.pk %}" target="_blank">Genera PDF</a>
+        <form method="get" action="{% url 'preventivo-pdf' preventivo.pk %}" target="_blank" style="margin:0; display:inline-flex; gap:0.4rem; align-items:center;">
+            <select name="prezzi" aria-label="Prezzi nel PDF" style="width:auto;">
+                <option value="dettaglio">PDF con prezzi delle voci</option>
+                <option value="totale">PDF solo totale</option>
+            </select>
+            <button class="btn" type="submit">Genera PDF</button>
+        </form>
         <a class="btn btn-secondary" href="{% url 'preventivo-excel' preventivo.pk %}">Esporta Excel</a>
         {% endif %}
     </div>
@@ -69,6 +75,12 @@
                 {% csrf_token %}
                 <label style="display:inline-flex; align-items:center; gap:0.35rem; margin:0; font-weight:500; cursor:pointer;" title="Se disattivata, la sezione non entra nel totale, nel PDF né nell'Excel">
                     <input type="checkbox" {% if sezione.attiva %}checked{% endif %} onchange="this.form.submit()" style="width:auto; margin:0; cursor:pointer;"> Attiva
+                </label>
+            </form>
+            <form action="{% url 'sezione-toggle-prezzi-pdf' sezione.pk %}" method="post" style="margin:0;">
+                {% csrf_token %}
+                <label style="display:inline-flex; align-items:center; gap:0.35rem; margin:0; font-weight:500; cursor:pointer;" title="Nel PDF mostra i prezzi delle singole voci di questa sezione. Se disattivato compare solo il totale della sezione.">
+                    <input type="checkbox" {% if sezione.prezzi_in_pdf %}checked{% endif %} onchange="this.form.submit()" style="width:auto; margin:0; cursor:pointer;"> Prezzi voci nel PDF
                 </label>
             </form>
             {% if not sezione.attiva %}

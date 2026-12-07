@@ -111,7 +111,7 @@
     <h3>{{ sezione.titolo }}</h3>
     <table>
         <thead>
-            <tr><th style="width:70pt;"></th><th>Descrizione</th><th style="width:50pt;">Qt.</th><th style="width:70pt;">Prezzo</th><th style="width:70pt;">Totale</th></tr>
+            <tr><th style="width:70pt;"></th><th>Descrizione</th><th style="width:50pt;">Qt.</th>{% if sezione.pdf_prezzi %}<th style="width:70pt;">Prezzo</th><th style="width:70pt;">Totale</th>{% endif %}</tr>
         </thead>
         <tbody>
             {% for voce in sezione.voci.all %}
@@ -128,8 +128,10 @@
                     </ul>
                     {% endif %}
                     {% if voce.note %}<p class="voce-note">{{ voce.note }}</p>{% endif %}
+                    {% if not sezione.pdf_prezzi and voce.escluso_da_totale %}<p class="voce-note">Escluso dal totale</p>{% endif %}
                 </td>
                 <td>{{ voce.quantita }} {{ voce.unita_misura }}</td>
+                {% if sezione.pdf_prezzi %}
                 <td>
                     {% if voce.prezzo_scontato is not None %}
                         <span class="prezzo-barrato">&euro; {{ voce.prezzo_unitario|floatformat:2 }} + IVA</span><br>
@@ -145,11 +147,12 @@
                         &euro; {{ voce.totale_riga|floatformat:2 }} + IVA
                     {% endif %}
                 </td>
+                {% endif %}
             </tr>
             {% endfor %}
         </tbody>
     </table>
-    <p class="totale-sezione">Totale sezione: &euro; {{ sezione.totale|floatformat:2 }} + IVA</p>
+    {% if sezione.pdf_totale %}<p class="totale-sezione">Totale sezione: &euro; {{ sezione.totale|floatformat:2 }} + IVA</p>{% endif %}
 </div>
 {% endif %}
 {% endfor %}

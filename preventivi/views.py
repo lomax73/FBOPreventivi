@@ -368,6 +368,15 @@ def voce_duplica(request, pk):
 
 @login_required
 @require_POST
+def sezione_toggle_prezzi_pdf(request, pk):
+    sezione = get_object_or_404(SezionePreventivo, pk=pk)
+    sezione.prezzi_in_pdf = not sezione.prezzi_in_pdf
+    sezione.save(update_fields=['prezzi_in_pdf'])
+    return redirect(reverse('preventivo-detail', args=[sezione.preventivo_id]) + f'#sezione-{sezione.pk}')
+
+
+@login_required
+@require_POST
 def sezione_toggle_attiva(request, pk):
     sezione = get_object_or_404(SezionePreventivo, pk=pk)
     sezione.attiva = not sezione.attiva
@@ -459,6 +468,7 @@ def preventivo_duplica(request, pk):
     for sezione in originale.sezioni.prefetch_related('voci'):
         nuova_sezione = SezionePreventivo.objects.create(
             preventivo=copia, titolo=sezione.titolo, ordine=sezione.ordine, attiva=sezione.attiva,
+            prezzi_in_pdf=sezione.prezzi_in_pdf,
         )
         for voce in sezione.voci.all():
             nuova_voce = VoceProventivo(
@@ -507,18 +517,27 @@ def preventivo_pdf(request, pk):
         Preventivo.objects.prefetch_related('sezioni__voci'), pk=pk,
     )
     _attach_clienti([preventivo])
+    # ?prezzi=totale → nel PDF solo il totale del preventivo, senza i prezzi delle singole voci
+    mostra_prezzi = request.GET.get('prezzi') != 'totale'
+    sezioni_pdf = preventivo.sezioni_attive
+    for sezione in sezioni_pdf:
+        # prezzi delle voci: solo se non è "solo totale" e la sezione non li nasconde;
+        # il totale di sezione compare in entrambi i casi, tranne che in "solo totale".
+        sezione.pdf_prezzi = mostra_prezzi and sezione.prezzi_in_pdf
+        sezione.pdf_totale = mostra_prezzi
     logo_path = Path(__file__).resolve().parent.parent / 'static' / 'img' / 'logo.svg'
     logo_uri = logo_path.as_uri() if logo_path.exists() else None
     html_string = render_to_string('preventivi/preventivo_pdf.html', {
         'preventivo': preventivo,
-        'sezioni': preventivo.sezioni_attive,
+        'sezioni': sezioni_pdf,
+        'mostra_prezzi': mostra_prezzi,
         'logo_uri': logo_uri,
         'now': timezone.localtime(),
     })
     pdf_bytes = HTML(string=html_string, base_url=request.build_absolute_uri('/')).write_pdf()
 
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
-    filename = f'preventivo-{slugify(preventivo.numero)}-rev{slugify(preventivo.revisione)}.pdf'
+    filename = f'preventivo-{slugify(preventivo.numero)}-rev{slugify(preventivo.revisione)}{"" if mostra_prezzi else "-solo-totale"}.pdf'
     response['Content-Disposition'] = f'inline; filename="{filename}"'
     return response
 

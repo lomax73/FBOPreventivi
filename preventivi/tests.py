@@ -315,3 +315,109 @@ class PrezzoFornitoreTests(TestCase):
         self.assertEqual(round(p.margine_percentuale, 2), Decimal('25.93'))
         html = self.client.get(reverse('preventivo-detail', args=[p.pk])).content.decode()
         self.assertIn('margine', html)
+
+
+class PdfPrezziTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from django.template.loader import render_to_string
+        from .models import SezionePreventivo, VoceProventivo
+        self.render = render_to_string
+        self.user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(self.user)
+        self.p = Preventivo.objects.create(numero='5_26', cliente_id=uuid.uuid4(), data=date.today())
+        sez = SezionePreventivo.objects.create(preventivo=self.p, titolo='S')
+        VoceProventivo.objects.create(sezione=sez, descrizione='Alfa', quantita=2, prezzo_unitario=Decimal('111.11'))
+        VoceProventivo.objects.create(
+            sezione=sez, descrizione='Beta', quantita=1, prezzo_unitario=Decimal('77.77'), escluso_da_totale=True,
+        )
+
+    def _html(self, mostra):
+        sezioni = self.p.sezioni_attive
+        for sezione in sezioni:
+            sezione.pdf_prezzi = sezione.pdf_totale = mostra
+        return self.render('preventivi/preventivo_pdf.html', {
+            'preventivo': self.p, 'sezioni': sezioni, 'mostra_prezzi': mostra,
+            'logo_uri': None, 'now': date.today(),
+        })
+
+    def test_con_prezzi(self):
+        html = self._html(True)
+        self.assertIn('111,11', html.replace('.', ','))
+        self.assertIn('Totale sezione', html)
+        self.assertIn('222,22', html.replace('.', ','))
+
+    def test_solo_totale_nasconde_prezzi_di_voci_e_sezioni_ma_non_il_totale(self):
+        html = self._html(False).replace('.', ',')
+        self.assertNotIn('111,11', html)
+        self.assertNotIn('77,77', html)
+        self.assertNotIn('Totale sezione', html)
+        self.assertIn('Alfa', html)
+        self.assertIn('Escluso dal totale', html)
+        self.assertIn('Totale: &euro; 222,22', html)
+
+    def test_view_parametro_e_nome_file(self):
+        r = self.client.get(reverse('preventivo-pdf', args=[self.p.pk]) + '?prezzi=totale')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('solo-totale', r['Content-Disposition'])
+        r = self.client.get(reverse('preventivo-pdf', args=[self.p.pk]))
+        self.assertNotIn('solo-totale', r['Content-Disposition'])
+
+    def test_pulsante_nel_dettaglio(self):
+        html = self.client.get(reverse('preventivo-detail', args=[self.p.pk])).content.decode()
+        self.assertIn('PDF solo totale', html)
+
+
+class PdfPrezziPerSezioneTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from .models import SezionePreventivo, VoceProventivo
+        self.user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(self.user)
+        self.p = Preventivo.objects.create(numero='6_26', cliente_id=uuid.uuid4(), data=date.today())
+        self.a = SezionePreventivo.objects.create(preventivo=self.p, titolo='Aaa')
+        self.b = SezionePreventivo.objects.create(preventivo=self.p, titolo='Bbb')
+        VoceProventivo.objects.create(sezione=self.a, descrizione='VoceA', quantita=1, prezzo_unitario=Decimal('111.11'))
+        VoceProventivo.objects.create(sezione=self.b, descrizione='VoceB', quantita=1, prezzo_unitario=Decimal('222.22'))
+
+    def _pdf_html(self, query=''):
+        from unittest import mock
+        import preventivi.views as views
+        catturato = {}
+        def finto_render(template, ctx, *a, **k):
+            catturato['html'] = render_to_string_originale(template, ctx, *a, **k)
+            return catturato['html']
+        render_to_string_originale = views.render_to_string
+        with mock.patch.object(views, 'render_to_string', finto_render):
+            r = self.client.get(reverse('preventivo-pdf', args=[self.p.pk]) + query)
+        self.assertEqual(r.status_code, 200)
+        return catturato['html'].replace('.', ',')
+
+    def test_default_prezzi_ovunque(self):
+        html = self._pdf_html()
+        self.assertIn('111,11', html)
+        self.assertIn('222,22', html)
+
+    def test_sezione_senza_prezzi_voci_mostra_solo_totale_sezione(self):
+        self.client.post(reverse('sezione-toggle-prezzi-pdf', args=[self.b.pk]))
+        self.b.refresh_from_db()
+        self.assertFalse(self.b.prezzi_in_pdf)
+        html = self._pdf_html()
+        self.assertIn('VoceB', html)
+        self.assertIn('Totale sezione: &euro; 222,22', html)   # il totale della sezione c\'è
+        self.assertEqual(html.count('222,22'), 1)               # ...ma non il prezzo della riga: compare solo nel totale di sezione
+        self.assertIn('Totale sezione: &euro; 111,11', html)
+        self.assertGreaterEqual(html.count('111,11'), 3)        # sezione A: riga prezzo, riga totale, totale sezione
+
+    def test_solo_totale_globale_prevale(self):
+        self.client.post(reverse('sezione-toggle-prezzi-pdf', args=[self.b.pk]))
+        html = self._pdf_html('?prezzi=totale')
+        self.assertNotIn('111,11', html.replace('Totale: &euro; 333,33', ''))
+        self.assertNotIn('Totale sezione', html)
+        self.assertIn('Totale: &euro; 333,33', html)
+
+    def test_toggle_richiede_post_e_login(self):
+        url = reverse('sezione-toggle-prezzi-pdf', args=[self.a.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.client.post(url).status_code, 302)

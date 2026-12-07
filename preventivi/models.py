@@ -158,6 +158,10 @@ class SezionePreventivo(models.Model):
         default=True,
         help_text="Sezione disattivata: esclusa da totali, PDF ed export Excel.",
     )
+    prezzi_in_pdf = models.BooleanField(
+        'Prezzi delle voci nel PDF', default=True,
+        help_text="Se disattivato, nel PDF di questa sezione compare solo il totale della sezione, senza i prezzi delle singole voci.",
+    )
     confermata = models.BooleanField(
         default=False,
         help_text="Sezione accettata dal cliente. Se almeno una è confermata, il totale del preventivo conta solo quelle.",
