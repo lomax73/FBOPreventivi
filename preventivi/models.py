@@ -1,3 +1,4 @@
+import re
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -9,12 +10,34 @@ from django.db import models
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.urls import reverse
+from django.utils import timezone
 
 CONDIZIONI_FORNITURA_DEFAULT = (
     "Consegna inclusa\n"
     "Iva esclusa\n"
     "Pagamento Riba o BB a 30 GGDF"
 )
+
+
+# Numerazione dei preventivi: progressivo continuo (non riparte ogni anno) più
+# le ultime due cifre dell'anno: es. "1053-26".
+NUMERO_INIZIALE = 1053
+_NUMERO_RE = re.compile(r'^(\d+)-(\d{2})$')
+
+
+def codice_anno(anno):
+    return f'{anno % 100:02d}'
+
+
+def prossimo_numero_preventivo(anno=None):
+    """Prossimo numero libero: ultimo progressivo + 1 (mai sotto NUMERO_INIZIALE)."""
+    anno = anno or timezone.localdate().year
+    massimo = NUMERO_INIZIALE - 1
+    for numero in Preventivo.objects.values_list('numero', flat=True):
+        m = _NUMERO_RE.match(numero or '')
+        if m:
+            massimo = max(massimo, int(m.group(1)))
+    return f'{massimo + 1}-{codice_anno(anno)}'
 
 
 class Preventivo(models.Model):
@@ -24,7 +47,10 @@ class Preventivo(models.Model):
         ACCETTATO = 'accettato', 'Accettato'
         RIFIUTATO = 'rifiutato', 'Rifiutato'
 
-    numero = models.CharField(max_length=20, help_text="Es. 1045_26")
+    numero = models.CharField(
+        max_length=20,
+        help_text="Assegnato automaticamente (progressivo + ultime due cifre dell'anno, es. 1053-26). Le versioni dello stesso preventivo condividono il numero.",
+    )
     revisione = models.CharField(max_length=20, blank=True, default='1.0')
     descrizione_interna = models.CharField(
         max_length=200, blank=True,
@@ -62,6 +88,26 @@ class Preventivo(models.Model):
 
     def get_absolute_url(self):
         return reverse('preventivo-detail', args=[self.pk])
+
+    @property
+    def versioni(self):
+        """Tutte le versioni dello stesso preventivo (stesso numero e stesso cliente),
+        dalla più vecchia alla più recente, compresa questa."""
+        return Preventivo.objects.filter(
+            numero=self.numero, cliente_id=self.cliente_id,
+        ).order_by('creato_il', 'pk')
+
+    def prossima_revisione(self):
+        massimo = 0
+        for revisione in self.versioni.values_list('revisione', flat=True):
+            m = re.match(r'\D*(\d+)', revisione or '')
+            if m:
+                massimo = max(massimo, int(m.group(1)))
+        candidata = f'{massimo + 1}.0'
+        while Preventivo.objects.filter(numero=self.numero, revisione=candidata).exists():
+            massimo += 1
+            candidata = f'{massimo + 1}.0'
+        return candidata
 
     @property
     def sezioni_attive(self):

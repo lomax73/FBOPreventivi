@@ -3,12 +3,14 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path('dashboard/', views.dashboard, name='dashboard'),
     path('', views.PreventivoListView.as_view(), name='quote-list'),
     path('preventivi/nuovo/', views.PreventivoCreateView.as_view(), name='preventivo-create'),
     path('preventivi/<int:pk>/', views.PreventivoDetailView.as_view(), name='preventivo-detail'),
     path('preventivi/<int:pk>/modifica/', views.PreventivoUpdateView.as_view(), name='preventivo-update'),
     path('preventivi/<int:pk>/elimina/', views.PreventivoDeleteView.as_view(), name='preventivo-delete'),
     path('preventivi/<int:pk>/duplica/', views.preventivo_duplica, name='preventivo-duplica'),
+    path('preventivi/<int:pk>/nuova-versione/', views.preventivo_nuova_versione, name='preventivo-nuova-versione'),
     path('preventivi/<int:pk>/stato/', views.preventivo_cambia_stato, name='preventivo-cambia-stato'),
     path('preventivi/<int:pk>/pdf/', views.preventivo_pdf, name='preventivo-pdf'),
     path('preventivi/<int:pk>/excel/', views.preventivo_excel, name='preventivo-excel'),

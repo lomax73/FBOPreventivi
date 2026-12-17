@@ -1,10 +1,11 @@
 from pathlib import Path
 
 from django import forms
+from django.db import IntegrityError, transaction
 from PIL import Image, UnidentifiedImageError
 
 from . import portal_client
-from .models import AllegatoPreventivo, CategoriaProdotto, Preventivo, Prodotto, SezionePreventivo, VoceProventivo
+from .models import prossimo_numero_preventivo, AllegatoPreventivo, CategoriaProdotto, Preventivo, Prodotto, SezionePreventivo, VoceProventivo
 
 
 class ProdottoForm(forms.ModelForm):
@@ -40,6 +41,11 @@ class PreventivoForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Il numero non si digita: lo assegna l'app (e non si cambia dopo).
+        self.fields['numero'].disabled = True
+        self.fields['numero'].required = False
+        if not self.instance.pk:
+            self.fields['numero'].initial = prossimo_numero_preventivo()
         try:
             clienti = portal_client.list_clienti()
         except portal_client.PortalUnavailableError as exc:
@@ -55,8 +61,22 @@ class PreventivoForm(forms.ModelForm):
     def save(self, commit=True):
         instance = super().save(commit=False)
         instance.cliente_id = self.cleaned_data['cliente']
-        if commit:
+        if not commit:
+            return instance
+        if instance.pk:
             instance.save()
+            return instance
+        # Nuovo preventivo: numero assegnato al salvataggio; se due persone salvano
+        # insieme e il numero è già preso, ne prende un altro.
+        for tentativo in range(5):
+            instance.numero = prossimo_numero_preventivo(instance.data.year)
+            try:
+                with transaction.atomic():
+                    instance.save()
+                return instance
+            except IntegrityError:
+                if tentativo == 4:
+                    raise
         return instance
 
 

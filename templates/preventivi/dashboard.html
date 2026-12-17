@@ -1,0 +1,119 @@
+{% extends 'base.html' %}
+
+{% block title %}Dashboard — FBOPreventivi{% endblock %}
+
+{% block extra_head %}
+<style>
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+    .kpi { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.1rem; }
+    .kpi .label { font-size: 0.8rem; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .kpi .value { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; color: var(--navy); margin-top: 0.25rem; }
+    .kpi .sub { font-size: 0.85rem; color: #64748b; margin-top: 0.15rem; }
+    .kpi.ok { border-left: 5px solid #16a34a; }
+    .kpi.wait { border-left: 5px solid #1d4ed8; }
+    .kpi.draft { border-left: 5px solid #94a3b8; }
+    .kpi.ko { border-left: 5px solid #ef4444; }
+    .dash-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 1rem; }
+    .chart { display: flex; align-items: flex-end; gap: 0.4rem; height: 180px; padding-top: 0.5rem; }
+    .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; min-width: 0; }
+    .chart .bar { width: 100%; max-width: 38px; background: #cbd5e1; border-radius: 4px 4px 0 0; position: relative; min-height: 2px; }
+    .chart .bar .acc { position: absolute; left: 0; right: 0; bottom: 0; background: #16a34a; border-radius: 0 0 0 0; }
+    .chart .m { font-size: 0.7rem; color: #64748b; margin-top: 0.3rem; white-space: nowrap; }
+    .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #64748b; margin-top: 0.75rem; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 0.3rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<h1>Dashboard</h1>
+<p style="color:#64748b; margin:-0.5rem 0 1.25rem;">
+    {{ pratiche_totali }} preventiv{{ pratiche_totali|pluralize:"o,i" }} ({{ versioni_totali }} versioni in totale). Per ogni preventivo conta solo la versione più recente. Importi IVA esclusa.
+</p>
+
+<div class="kpi-grid">
+    {% for s in stati %}
+    <div class="kpi {% if s.valore == 'accettato' %}ok{% elif s.valore == 'inviato' %}wait{% elif s.valore == 'bozza' %}draft{% else %}ko{% endif %}">
+        <div class="label">{{ s.etichetta }}{% if s.valore == 'accettato' %} &#10003;{% endif %}</div>
+        <div class="value">&euro; {{ s.totale|floatformat:2 }}</div>
+        <div class="sub">{{ s.quanti }} preventiv{{ s.quanti|pluralize:"o,i" }}</div>
+    </div>
+    {% endfor %}
+    <div class="kpi">
+        <div class="label">Tasso di accettazione</div>
+        <div class="value">{% if tasso_accettazione is not None %}{{ tasso_accettazione }}%{% else %}&mdash;{% endif %}</div>
+        <div class="sub">accettati sul totale di accettati e rifiutati</div>
+    </div>
+    <div class="kpi">
+        <div class="label">Margine sugli accettati</div>
+        <div class="value">{% if margine_su %}&euro; {{ margine|floatformat:2 }}{% else %}&mdash;{% endif %}</div>
+        <div class="sub">
+            {% if margine_su %}{% if margine_percentuale is not None %}{{ margine_percentuale|floatformat:1 }}% &middot; {% endif %}calcolato su {{ margine_su }} di {{ accettati_totale }} accettati con prezzi fornitore completi{% else %}serve il prezzo fornitore sulle voci{% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="font-size:1rem;">Valore preventivato, ultimi 12 mesi</h2>
+    <div class="chart" role="img" aria-label="Valore dei preventivi per mese, con la quota accettata in verde">
+        {% for m in grafico %}
+        <div class="col" title="{{ m.etichetta }}: &euro; {{ m.totale|floatformat:2 }} in {{ m.n }} preventiv{{ m.n|pluralize:'o,i' }}, di cui accettato &euro; {{ m.accettato|floatformat:2 }}">
+            <div class="bar" style="height:{{ m.altezza|floatformat:1 }}%;">
+                <div class="acc" style="height:{% if m.totale %}{% widthratio m.accettato m.totale 100 %}{% else %}0{% endif %}%;"></div>
+            </div>
+            <div class="m">{{ m.etichetta }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="legend"><span><i style="background:#cbd5e1;"></i>Preventivato</span><span><i style="background:#16a34a;"></i>Di cui accettato</span></div>
+</div>
+
+<div class="dash-cols">
+    <div class="card">
+        <h2 style="font-size:1rem;">Da seguire</h2>
+        <p style="color:#64748b; font-size:0.85rem; margin:-0.5rem 0 0.75rem;">Inviati da almeno 14 giorni senza risposta.</p>
+        {% if da_seguire %}
+        <table>
+            <thead><tr><th>Preventivo</th><th>Cliente</th><th>Totale</th><th>Fermo da</th></tr></thead>
+            <tbody>
+                {% for p in da_seguire %}
+                <tr>
+                    <td><a href="{% url 'preventivo-detail' p.pk %}">{{ p.numero }}</a>{% if p.descrizione_interna %}<br><span style="color:#64748b; font-size:0.8rem;">{{ p.descrizione_interna }}</span>{% endif %}</td>
+                    <td>{{ p.cliente }}</td>
+                    <td>&euro; {{ p.totale|floatformat:2 }}</td>
+                    <td>{{ p.giorni_fermo }} giorni</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p style="color:#94a3b8; margin:0;">Niente da sollecitare.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2 style="font-size:1rem;">Clienti</h2>
+        {% if top_clienti %}
+        <table>
+            <thead><tr><th>Cliente</th><th>Prev.</th><th>Preventivato</th><th>Accettato</th></tr></thead>
+            <tbody>
+                {% for c in top_clienti %}
+                <tr>
+                    <td>{{ c.nome }}</td>
+                    <td>{{ c.n }}</td>
+                    <td>&euro; {{ c.totale|floatformat:2 }}</td>
+                    <td>{% if c.accettato %}<strong style="color:#16a34a;">&euro; {{ c.accettato|floatformat:2 }}</strong>{% else %}<span style="color:#94a3b8;">&mdash;</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p style="color:#94a3b8; margin:0;">Nessun preventivo ancora.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card" style="margin-top:1rem;">
+    <h2 style="font-size:1rem;">Ultimi modificati</h2>
+    {% include 'preventivi/_preventivi_table.html' with preventivi=recenti plain=True %}
+</div>
+{% endblock %}

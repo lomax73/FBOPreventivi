@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 
@@ -6,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.files.base import ContentFile
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -22,7 +24,7 @@ from weasyprint import HTML
 
 from . import portal_client
 from .forms import AllegatoPreventivoForm, CategoriaProdottoForm, PreventivoForm, SezioneTotaleConfermatoForm, ProdottoForm, SezionePreventivoForm, VoceProventivoForm
-from .models import AllegatoPreventivo, CategoriaProdotto, Preventivo, Prodotto, SezionePreventivo, VoceProventivo
+from .models import prossimo_numero_preventivo, AllegatoPreventivo, CategoriaProdotto, Preventivo, Prodotto, SezionePreventivo, VoceProventivo
 
 
 @dataclass
@@ -217,7 +219,15 @@ class PreventivoDetailView(LoginRequiredMixin, DetailView):
         context['allegati'] = self.object.allegati.all()
         context['stati'] = Preventivo.Stato.choices
         context['allegato_form'] = AllegatoPreventivoForm()
-        context['prodotti_catalogo'] = Prodotto.objects.all()
+        prodotti = Prodotto.objects.select_related('categoria')  # ordinati per categoria, poi descrizione
+        context['prodotti_catalogo'] = prodotti
+        gruppi = {}
+        for prodotto in prodotti:
+            nome = prodotto.categoria.nome if prodotto.categoria else 'Senza categoria'
+            gruppi.setdefault(nome, []).append(prodotto)
+        senza = gruppi.pop('Senza categoria', None)
+        context['prodotti_per_categoria'] = list(gruppi.items()) + ([('Senza categoria', senza)] if senza else [])
+        context['versioni'] = list(self.object.versioni.prefetch_related('sezioni__voci'))
         _attach_clienti([self.object])
         return context
 
@@ -440,29 +450,20 @@ def voce_save_to_catalog(request, pk):
     return render(request, 'preventivi/voce_save_to_catalog_confirm.html', {'voce': voce, 'categorie': categorie})
 
 
-@login_required
-def preventivo_duplica(request, pk):
-    originale = get_object_or_404(Preventivo, pk=pk)
-    if request.method != 'POST':
-        return redirect('quote-list')
-
-    revisione_copia = f'{originale.revisione}-copia'
-    suffisso = 2
-    while Preventivo.objects.filter(numero=originale.numero, revisione=revisione_copia).exists():
-        revisione_copia = f'{originale.revisione}-copia{suffisso}'
-        suffisso += 1
-
+def _clona_preventivo(originale, utente, numero, revisione):
+    """Copia un preventivo con sezioni e voci (immagini comprese) sotto il
+    numero/revisione indicati. Parte sempre come bozza con la data di oggi."""
     copia = Preventivo.objects.create(
-        numero=originale.numero,
-        revisione=revisione_copia,
+        numero=numero,
+        revisione=revisione,
         descrizione_interna=originale.descrizione_interna,
         progetto=originale.progetto,
         cliente_id=originale.cliente_id,
-        data=originale.data,
+        data=timezone.localdate(),
         oggetto_titolo=originale.oggetto_titolo,
         oggetto_righe=originale.oggetto_righe,
         condizioni_fornitura=originale.condizioni_fornitura,
-        creato_da=request.user,
+        creato_da=utente,
     )
 
     for sezione in originale.sezioni.prefetch_related('voci'):
@@ -492,9 +493,34 @@ def preventivo_duplica(request, pk):
                     Path(voce.immagine.name).name, ContentFile(voce.immagine.read()), save=False,
                 )
             nuova_voce.save()
+    return copia
 
-    messages.success(request, f'Preventivo duplicato: {copia.numero} rev. {copia.revisione}.')
+
+@login_required
+@require_POST
+def preventivo_duplica(request, pk):
+    """Duplica come preventivo NUOVO e indipendente: numero nuovo, revisione 1.0."""
+    originale = get_object_or_404(Preventivo, pk=pk)
+    for tentativo in range(5):
+        try:
+            with transaction.atomic():
+                copia = _clona_preventivo(originale, request.user, prossimo_numero_preventivo(), '1.0')
+            break
+        except IntegrityError:
+            if tentativo == 4:
+                raise
+    messages.success(request, f'Preventivo duplicato come nuovo: {copia.numero}.')
     return redirect('preventivo-update', pk=copia.pk)
+
+
+@login_required
+@require_POST
+def preventivo_nuova_versione(request, pk):
+    """Nuova versione dello STESSO preventivo: stesso numero, revisione successiva."""
+    originale = get_object_or_404(Preventivo, pk=pk)
+    copia = _clona_preventivo(originale, request.user, originale.numero, originale.prossima_revisione())
+    messages.success(request, f'Creata la versione {copia.revisione} del preventivo {copia.numero}.')
+    return redirect('preventivo-detail', pk=copia.pk)
 
 
 @login_required
@@ -659,3 +685,95 @@ def allegato_file(request, pk):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, no-store'
     return response
+
+
+def _ultime_versioni(preventivi):
+    """Un preventivo per ogni "pratica" (numero + cliente): la versione più recente."""
+    ultime = {}
+    for preventivo in sorted(preventivi, key=lambda p: (p.creato_il, p.pk)):
+        ultime[(preventivo.numero, str(preventivo.cliente_id))] = preventivo
+    return list(ultime.values())
+
+
+@login_required
+def dashboard(request):
+    oggi = timezone.localdate()
+    tutti = list(Preventivo.objects.prefetch_related('sezioni__voci'))
+    pratiche = _attach_clienti(_ultime_versioni(tutti))  # solo l'ultima versione di ciascuno
+
+    stati = []
+    for valore, etichetta in Preventivo.Stato.choices:
+        elenco = [p for p in pratiche if p.stato == valore]
+        stati.append({
+            'valore': valore, 'etichetta': etichetta, 'quanti': len(elenco),
+            'totale': sum((p.totale for p in elenco), Decimal('0')),
+        })
+    per_stato = {s['valore']: s for s in stati}
+    accettati = [p for p in pratiche if p.stato == 'accettato']
+    rifiutati = per_stato['rifiutato']['quanti']
+    tasso = round(100 * len(accettati) / (len(accettati) + rifiutati)) if (len(accettati) + rifiutati) else None
+
+    # Margine sugli accettati: solo se il costo fornitore è completo.
+    con_costo = [p for p in accettati if p.totale_fornitore and not p.costo_incompleto]
+    margine = sum((p.margine for p in con_costo), Decimal('0'))
+    ricavo_con_costo = sum((p.totale for p in con_costo), Decimal('0'))
+
+    # Ultimi 12 mesi (per data del preventivo): valore preventivato e quota accettata.
+    mesi = []
+    anno, mese = oggi.year, oggi.month
+    for _ in range(12):
+        mesi.append((anno, mese))
+        mese -= 1
+        if mese == 0:
+            anno, mese = anno - 1, 12
+    mesi.reverse()
+    per_mese = {m: {'totale': Decimal('0'), 'accettato': Decimal('0'), 'n': 0} for m in mesi}
+    for p in pratiche:
+        chiave = (p.data.year, p.data.month)
+        if chiave in per_mese:
+            per_mese[chiave]['totale'] += p.totale
+            per_mese[chiave]['n'] += 1
+            if p.stato == 'accettato':
+                per_mese[chiave]['accettato'] += p.totale
+    massimo = max((m['totale'] for m in per_mese.values()), default=Decimal('0')) or Decimal('1')
+    nomi_mesi = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
+    grafico = [{
+        'etichetta': f'{nomi_mesi[m - 1]} {str(a)[2:]}', **per_mese[(a, m)],
+        'altezza': float(per_mese[(a, m)]['totale'] / massimo * 100),
+        'altezza_accettato': float(per_mese[(a, m)]['accettato'] / massimo * 100),
+    } for a, m in mesi]
+
+    clienti = {}
+    for p in pratiche:
+        riga = clienti.setdefault(str(p.cliente_id), {
+            'nome': p.cliente.ragione_sociale, 'n': 0, 'totale': Decimal('0'), 'accettato': Decimal('0'),
+        })
+        riga['n'] += 1
+        riga['totale'] += p.totale
+        if p.stato == 'accettato':
+            riga['accettato'] += p.totale
+    top_clienti = sorted(clienti.values(), key=lambda r: (r['accettato'], r['totale']), reverse=True)[:8]
+
+    da_seguire = sorted(
+        (p for p in pratiche if p.stato == 'inviato' and (oggi - p.aggiornato_il.date()).days >= 14),
+        key=lambda p: p.aggiornato_il,
+    )
+    for p in da_seguire:
+        p.giorni_fermo = (oggi - p.aggiornato_il.date()).days
+
+    return render(request, 'preventivi/dashboard.html', {
+        'stati': stati,
+        'pratiche_totali': len(pratiche),
+        'versioni_totali': len(tutti),
+        'valore_accettato': per_stato['accettato']['totale'],
+        'valore_in_attesa': per_stato['inviato']['totale'],
+        'tasso_accettazione': tasso,
+        'margine': margine,
+        'margine_percentuale': (margine / ricavo_con_costo * 100) if ricavo_con_costo else None,
+        'margine_su': len(con_costo),
+        'accettati_totale': len(accettati),
+        'grafico': grafico,
+        'top_clienti': top_clienti,
+        'da_seguire': da_seguire,
+        'recenti': sorted(pratiche, key=lambda p: p.aggiornato_il, reverse=True)[:8],
+    })

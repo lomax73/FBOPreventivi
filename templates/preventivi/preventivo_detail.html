@@ -40,6 +40,10 @@
     </div>
     <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
         <a class="btn btn-secondary" href="{% url 'preventivo-update' preventivo.pk %}">Modifica</a>
+        <form method="post" action="{% url 'preventivo-nuova-versione' preventivo.pk %}" style="margin:0;" onsubmit="return confirm('Creare una nuova versione di questo preventivo (stesso numero, revisione successiva)?');">
+            {% csrf_token %}
+            <button class="btn btn-secondary" type="submit">Nuova versione</button>
+        </form>
         <a class="btn btn-secondary" href="{% url 'preventivo-delete' preventivo.pk %}">Elimina</a>
         <a class="btn btn-secondary" href="{% url 'sezione-create' preventivo.pk %}">+ Aggiungi sezione</a>
         {% if sezioni %}
@@ -54,6 +58,25 @@
         {% endif %}
     </div>
 </div>
+
+{% if versioni|length > 1 %}
+<div class="card" id="versioni">
+    <h2 style="font-size:1rem;">Versioni del preventivo {{ preventivo.numero }}</h2>
+    <table>
+        <thead><tr><th>Rev.</th><th>Data</th><th>Stato</th><th>Totale</th></tr></thead>
+        <tbody>
+            {% for v in versioni %}
+            <tr{% if v.pk == preventivo.pk %} style="background:var(--azure-tint);"{% endif %}>
+                <td>{% if v.pk == preventivo.pk %}<strong>{{ v.revisione }}</strong> <span style="color:#64748b; font-size:0.8rem;">(questa)</span>{% else %}<a href="{% url 'preventivo-detail' v.pk %}">{{ v.revisione }}</a>{% endif %}</td>
+                <td>{{ v.data|date:"d/m/Y" }}</td>
+                <td><span class="stato-badge stato-{{ v.stato }}">{% if v.stato == 'accettato' %}&#10003; {% endif %}{{ v.get_stato_display }}</span></td>
+                <td>&euro; {{ v.totale|floatformat:2 }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
 
 <div class="card">
     <p style="margin:0 0 0.5rem;"><strong>{{ preventivo.oggetto_titolo }}</strong></p>
@@ -102,8 +125,12 @@
             <form method="get" action="{% url 'voce-create' sezione.pk %}" style="margin:0;">
                 <select name="da_prodotto" onchange="this.form.submit()">
                     <option value="">Da catalogo&hellip;</option>
-                    {% for prodotto in prodotti_catalogo %}
-                    <option value="{{ prodotto.pk }}">{{ prodotto.descrizione }}</option>
+                    {% for categoria, prodotti in prodotti_per_categoria %}
+                    <optgroup label="{{ categoria }}">
+                        {% for prodotto in prodotti %}
+                        <option value="{{ prodotto.pk }}">{{ prodotto.descrizione }}</option>
+                        {% endfor %}
+                    </optgroup>
                     {% endfor %}
                 </select>
             </form>

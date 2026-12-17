@@ -263,7 +263,7 @@ class PrezzoFornitoreTests(TestCase):
         self.client.post(reverse('voce-duplica', args=[self.voce.pk]))
         self.assertEqual(VoceProventivo.objects.exclude(pk=self.voce.pk).get().prezzo_fornitore, Decimal('288.00'))
         self.client.post(reverse('preventivo-duplica', args=[self.p.pk]))
-        self.assertEqual({v.prezzo_fornitore for v in VoceProventivo.objects.filter(sezione__preventivo__revisione__endswith='-copia')}, {Decimal('288.00')})
+        self.assertEqual({v.prezzo_fornitore for v in VoceProventivo.objects.exclude(sezione__preventivo=self.p).filter(sezione__preventivo__revisione='1.0')}, {Decimal('288.00')})
         self.client.post(reverse('voce-save-to-catalog', args=[self.voce.pk]))
         salvato = Prodotto.objects.filter(descrizione='Hub').exclude(pk=self.prodotto.pk).get()
         self.assertEqual(salvato.prezzo_fornitore, Decimal('288.00'))
@@ -421,3 +421,171 @@ class PdfPrezziPerSezioneTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 405)
         self.client.logout()
         self.assertEqual(self.client.post(url).status_code, 302)
+
+
+class NumerazioneEVersioniTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from .models import SezionePreventivo, VoceProventivo
+        self.user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(self.user)
+        self.cliente = uuid.uuid4()
+        self.p = Preventivo.objects.create(numero='1053-26', cliente_id=self.cliente, data=date.today())
+        sez = SezionePreventivo.objects.create(preventivo=self.p, titolo='S')
+        VoceProventivo.objects.create(sezione=sez, descrizione='x', quantita=1, prezzo_unitario=Decimal('10'))
+
+    def test_codice_anno_e_prossimo_numero(self):
+        from .models import codice_anno, prossimo_numero_preventivo
+        self.assertEqual(codice_anno(2009), '09')
+        self.assertEqual(codice_anno(2026), '26')
+        self.assertEqual(prossimo_numero_preventivo(2026), '1054-26')
+        self.assertEqual(prossimo_numero_preventivo(2027), '1054-27')   # il progressivo non riparte
+
+    def test_numeri_vecchi_in_formato_libero_non_rompono_il_progressivo(self):
+        from .models import prossimo_numero_preventivo
+        Preventivo.objects.create(numero='33_7_02', cliente_id=self.cliente, data=date.today())
+        Preventivo.objects.create(numero='1052_26', cliente_id=self.cliente, data=date.today())
+        self.assertEqual(prossimo_numero_preventivo(2026), '1054-26')
+
+    def test_primo_numero_parte_da_1053(self):
+        from .models import prossimo_numero_preventivo
+        Preventivo.objects.all().delete()
+        self.assertEqual(prossimo_numero_preventivo(2026), '1053-26')
+
+    def test_nuovo_preventivo_prende_il_numero_automatico_e_ignora_quello_postato(self):
+        from unittest import mock
+        from . import forms
+        clienti = [{'id': str(self.cliente), 'ragione_sociale': 'ACME'}]
+        with mock.patch.object(forms.portal_client, 'list_clienti', return_value=clienti):
+            r = self.client.get(reverse('preventivo-create'))
+            self.assertContains(r, '1054-')
+            self.client.post(reverse('preventivo-create'), {
+                'numero': 'FURBO', 'revisione': '1.0', 'data': '2026-12-17', 'cliente': str(self.cliente),
+                'oggetto_titolo': 'Offerta', 'stato': 'bozza',
+            })
+        nuovo = Preventivo.objects.exclude(pk=self.p.pk).get()
+        self.assertEqual(nuovo.numero, '1054-26')
+
+    def test_numero_non_modificabile_in_modifica(self):
+        from unittest import mock
+        from . import forms
+        clienti = [{'id': str(self.cliente), 'ragione_sociale': 'ACME'}]
+        with mock.patch.object(forms.portal_client, 'list_clienti', return_value=clienti):
+            self.client.post(reverse('preventivo-update', args=[self.p.pk]), {
+                'numero': 'HACK', 'revisione': '1.0', 'data': '2026-12-17', 'cliente': str(self.cliente),
+                'oggetto_titolo': 'Offerta', 'stato': 'inviato',
+            })
+        self.p.refresh_from_db()
+        self.assertEqual((self.p.numero, self.p.stato), ('1053-26', 'inviato'))
+
+    def test_nuova_versione_stesso_numero_revisione_successiva(self):
+        r = self.client.post(reverse('preventivo-nuova-versione', args=[self.p.pk]))
+        v2 = Preventivo.objects.exclude(pk=self.p.pk).get()
+        self.assertRedirects(r, reverse('preventivo-detail', args=[v2.pk]))
+        self.assertEqual((v2.numero, v2.revisione, v2.stato), ('1053-26', '2.0', 'bozza'))
+        self.assertEqual(v2.sezioni.get().voci.count(), 1)
+        self.client.post(reverse('preventivo-nuova-versione', args=[v2.pk]))
+        self.assertEqual(sorted(self.p.versioni.values_list('revisione', flat=True)), ['1.0', '2.0', '3.0'])
+
+    def test_prossima_revisione_con_formati_vecchi(self):
+        self.p.revisione = 'rev2'
+        self.p.save()
+        self.assertEqual(self.p.prossima_revisione(), '3.0')
+
+    def test_versioni_non_si_mescolano_tra_clienti_con_stesso_numero_vecchio(self):
+        a = Preventivo.objects.create(numero='26_7_02', revisione='1.0', cliente_id=uuid.uuid4(), data=date.today())
+        Preventivo.objects.create(numero='26_7_02', revisione='2.0', cliente_id=a.cliente_id, data=date.today())
+        Preventivo.objects.create(numero='26_7_02', revisione='1.1', cliente_id=uuid.uuid4(), data=date.today())
+        self.assertEqual(a.versioni.count(), 2)
+
+    def test_duplica_crea_preventivo_nuovo_con_numero_nuovo(self):
+        self.client.post(reverse('preventivo-duplica', args=[self.p.pk]))
+        copia = Preventivo.objects.exclude(pk=self.p.pk).get()
+        self.assertEqual((copia.numero, copia.revisione), ('1054-26', '1.0'))
+        self.assertEqual(copia.versioni.count(), 1)
+
+    def test_azioni_solo_post_e_login(self):
+        for nome in ('preventivo-nuova-versione', 'preventivo-duplica'):
+            self.assertEqual(self.client.get(reverse(nome, args=[self.p.pk])).status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.client.post(reverse('preventivo-nuova-versione', args=[self.p.pk])).status_code, 302)
+
+    def test_dettaglio_mostra_elenco_versioni(self):
+        self.client.post(reverse('preventivo-nuova-versione', args=[self.p.pk]))
+        html = self.client.get(reverse('preventivo-detail', args=[self.p.pk])).content.decode()
+        self.assertIn('Versioni del preventivo 1053-26', html)
+        self.assertIn('2.0', html)
+
+
+class MenuCatalogoTests(TestCase):
+    def test_menu_da_catalogo_raggruppato_per_categoria(self):
+        from decimal import Decimal
+        from .models import CategoriaProdotto, Prodotto
+        user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(user)
+        reti = CategoriaProdotto.objects.create(nome='Reti', ordine=2)
+        cam = CategoriaProdotto.objects.create(nome='Telecamere', ordine=1)
+        Prodotto.objects.create(descrizione='Switch', categoria=reti, prezzo_unitario=Decimal('1'))
+        Prodotto.objects.create(descrizione='Zeta cam', categoria=cam, prezzo_unitario=Decimal('1'))
+        Prodotto.objects.create(descrizione='Alfa cam', categoria=cam, prezzo_unitario=Decimal('1'))
+        Prodotto.objects.create(descrizione='Cavo', prezzo_unitario=Decimal('1'))
+        p = Preventivo.objects.create(numero='7_26', cliente_id=uuid.uuid4(), data=date.today())
+        from .models import SezionePreventivo
+        SezionePreventivo.objects.create(preventivo=p, titolo='S')   # il menu sta dentro la sezione
+        html = self.client.get(reverse('preventivo-detail', args=[p.pk])).content.decode()
+        ordine = [html.index(x) for x in ('label="Telecamere"', 'Alfa cam', 'Zeta cam', 'label="Reti"', 'Switch', 'label="Senza categoria"', 'Cavo')]
+        self.assertEqual(ordine, sorted(ordine))
+
+
+class DashboardTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+        from .models import SezionePreventivo, VoceProventivo
+        self.user = get_user_model().objects.create_user('t', password='x')
+        self.client.force_login(self.user)
+        cliente = uuid.uuid4()
+
+        def crea(numero, stato, prezzo, costo=None, rev='1.0'):
+            p = Preventivo.objects.create(numero=numero, revisione=rev, cliente_id=cliente, data=date.today(), stato=stato)
+            sez = SezionePreventivo.objects.create(preventivo=p, titolo='S')
+            VoceProventivo.objects.create(sezione=sez, descrizione='x', quantita=1,
+                                          prezzo_unitario=Decimal(prezzo), prezzo_fornitore=costo and Decimal(costo))
+            return p
+        crea('1053-26', 'accettato', '1000', '600')
+        crea('1054-26', 'inviato', '500')
+        crea('1055-26', 'rifiutato', '300')
+        crea('1056-26', 'bozza', '200')
+        crea('1057-26', 'bozza', '9999', rev='1.0')
+        crea('1057-26', 'accettato', '100', rev='2.0')   # ultima versione: conta questa, non la 1.0
+
+    def test_dashboard_conta_solo_ultime_versioni(self):
+        r = self.client.get(reverse('dashboard'))
+        self.assertEqual(r.status_code, 200)
+        ctx = r.context
+        per = {s['valore']: s for s in ctx['stati']}
+        self.assertEqual(per['accettato']['quanti'], 2)
+        self.assertEqual(per['accettato']['totale'], 1100)
+        self.assertEqual(per['inviato']['totale'], 500)
+        self.assertEqual(per['bozza']['totale'], 200)          # la bozza da 9999 è sostituita dalla v2
+        self.assertEqual(ctx['pratiche_totali'], 5)
+        self.assertEqual(ctx['versioni_totali'], 6)
+        self.assertEqual(ctx['tasso_accettazione'], 67)        # 2 accettati su 3 chiusi
+        self.assertEqual(ctx['margine'], 400)                  # solo l'accettato con costo completo
+        self.assertEqual(ctx['margine_su'], 1)
+
+    def test_dashboard_da_seguire_e_login(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        Preventivo.objects.filter(numero='1054-26').update(aggiornato_il=timezone.now() - timedelta(days=20))
+        r = self.client.get(reverse('dashboard'))
+        self.assertEqual([p.numero for p in r.context['da_seguire']], ['1054-26'])
+        self.assertEqual(r.context['da_seguire'][0].giorni_fermo, 20)
+        self.assertContains(r, 'Da seguire')
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse('dashboard')).status_code, 302)
+
+    def test_dashboard_vuota_non_si_rompe(self):
+        Preventivo.objects.all().delete()
+        r = self.client.get(reverse('dashboard'))
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.context['tasso_accettazione'])
