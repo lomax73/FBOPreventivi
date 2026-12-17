@@ -754,6 +754,27 @@ def dashboard(request):
             riga['accettato'] += p.totale
     top_clienti = sorted(clienti.values(), key=lambda r: (r['accettato'], r['totale']), reverse=True)[:8]
 
+    # Una torta per progetto: accettati / rifiutati / ancora aperti, sul totale dei preventivi.
+    progetti = {}
+    for p in pratiche:
+        riga = progetti.setdefault(p.progetto or 'Senza progetto', {
+            'nome': p.progetto or 'Senza progetto', 'n': 0, 'accettati': 0, 'rifiutati': 0, 'aperti': 0,
+            'totale': Decimal('0'), 'valore_accettato': Decimal('0'),
+        })
+        riga['n'] += 1
+        riga['totale'] += p.totale
+        if p.stato == 'accettato':
+            riga['accettati'] += 1
+            riga['valore_accettato'] += p.totale
+        elif p.stato == 'rifiutato':
+            riga['rifiutati'] += 1
+        else:
+            riga['aperti'] += 1
+    torte = sorted(progetti.values(), key=lambda r: (-r['n'], r['nome'].lower()))
+    for t in torte:
+        t['p_acc'] = round(100 * t['accettati'] / t['n'], 2)
+        t['p_acc_rif'] = round(100 * (t['accettati'] + t['rifiutati']) / t['n'], 2)
+
     da_seguire = sorted(
         (p for p in pratiche if p.stato == 'inviato' and (oggi - p.aggiornato_il.date()).days >= 14),
         key=lambda p: p.aggiornato_il,
@@ -774,6 +795,7 @@ def dashboard(request):
         'accettati_totale': len(accettati),
         'grafico': grafico,
         'top_clienti': top_clienti,
+        'torte': torte,
         'da_seguire': da_seguire,
         'recenti': sorted(pratiche, key=lambda p: p.aggiornato_il, reverse=True)[:8],
     })

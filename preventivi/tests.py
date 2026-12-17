@@ -589,3 +589,22 @@ class DashboardTests(TestCase):
         r = self.client.get(reverse('dashboard'))
         self.assertEqual(r.status_code, 200)
         self.assertIsNone(r.context['tasso_accettazione'])
+
+
+    def test_torte_per_progetto(self):
+        Preventivo.objects.filter(numero='1053-26').update(progetto='Alfa')
+        Preventivo.objects.filter(numero='1054-26').update(progetto='Alfa')
+        Preventivo.objects.filter(numero='1055-26').update(progetto='Alfa')
+        r = self.client.get(reverse('dashboard'))
+        torte = {t['nome']: t for t in r.context['torte']}
+        alfa = torte['Alfa']
+        self.assertEqual((alfa['n'], alfa['accettati'], alfa['rifiutati'], alfa['aperti']), (3, 1, 1, 1))
+        self.assertEqual(alfa['valore_accettato'], 1000)
+        self.assertEqual(alfa['totale'], 1800)
+        self.assertEqual(alfa['p_acc'], 33.33)
+        self.assertEqual(alfa['p_acc_rif'], 66.67)
+        senza = torte['Senza progetto']          # 1056 bozza + 1057 (ultima versione accettata)
+        self.assertEqual((senza['n'], senza['accettati']), (2, 1))
+        html = r.content.decode()
+        self.assertIn('conic-gradient(#16a34a 0 33.33%, #ef4444 33.33% 66.67%, #e2e8f0 66.67% 100%)', html)
+        self.assertIn('1 accettato su 3', html)

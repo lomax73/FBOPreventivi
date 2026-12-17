@@ -19,6 +19,14 @@
     .chart .bar { width: 100%; max-width: 38px; background: #cbd5e1; border-radius: 4px 4px 0 0; position: relative; min-height: 2px; }
     .chart .bar .acc { position: absolute; left: 0; right: 0; bottom: 0; background: #16a34a; border-radius: 0 0 0 0; }
     .chart .m { font-size: 0.7rem; color: #64748b; margin-top: 0.3rem; white-space: nowrap; }
+    .torte { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1.25rem 1rem; }
+    .torta { text-align: center; }
+    .torta .disco { width: 120px; height: 120px; border-radius: 50%; margin: 0 auto; position: relative; }
+    .torta .disco::after { content: ''; position: absolute; inset: 24px; border-radius: 50%; background: #fff; }
+    .torta .centro { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; color: var(--navy); line-height: 1.1; }
+    .torta .centro small { font-size: 0.7rem; font-weight: 500; color: #64748b; }
+    .torta h3 { font-size: 0.95rem; margin: 0.6rem 0 0.15rem; word-break: break-word; }
+    .torta .det { font-size: 0.8rem; color: #64748b; }
     .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #64748b; margin-top: 0.75rem; }
     .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 0.3rem; }
 </style>
@@ -65,6 +73,30 @@
         {% endfor %}
     </div>
     <div class="legend"><span><i style="background:#cbd5e1;"></i>Preventivato</span><span><i style="background:#16a34a;"></i>Di cui accettato</span></div>
+</div>
+
+<div class="card">
+    <h2 style="font-size:1rem;">Preventivi accettati per progetto</h2>
+    {% if torte %}
+    <div class="torte">
+        {% for t in torte %}
+        <div class="torta">
+            <div class="disco" role="img" aria-label="{{ t.nome }}: {{ t.accettati }} accettati su {{ t.n }}"
+                 style="background: conic-gradient(#16a34a 0 {{ t.p_acc }}%, #ef4444 {{ t.p_acc }}% {{ t.p_acc_rif }}%, #e2e8f0 {{ t.p_acc_rif }}% 100%);">
+                <div class="centro">{{ t.accettati }}/{{ t.n }}<small>accettati</small></div>
+            </div>
+            <h3>{{ t.nome }}</h3>
+            <div class="det">
+                {{ t.accettati }} accettat{{ t.accettati|pluralize:"o,i" }} su {{ t.n }}{% if t.rifiutati %} &middot; {{ t.rifiutati }} rifiutat{{ t.rifiutati|pluralize:"o,i" }}{% endif %}{% if t.aperti %} &middot; {{ t.aperti }} apert{{ t.aperti|pluralize:"o,i" }}{% endif %}<br>
+                &euro; {{ t.valore_accettato|floatformat:2 }} su &euro; {{ t.totale|floatformat:2 }}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="legend"><span><i style="background:#16a34a;"></i>Accettati</span><span><i style="background:#ef4444;"></i>Rifiutati</span><span><i style="background:#e2e8f0;"></i>Aperti (bozza o inviato)</span></div>
+    {% else %}
+    <p style="color:#94a3b8; margin:0;">Nessun preventivo ancora.</p>
+    {% endif %}
 </div>
 
 <div class="dash-cols">
